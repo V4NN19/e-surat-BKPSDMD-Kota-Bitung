@@ -39,7 +39,7 @@ const uploadPdfKeluar = multer({
 }).single('file_pdf');
 
 /**
- * 1. KEPALA BAGIAN: Buat Konsep Surat Keluar (Versi 1)
+ * 1. KEPALA BAGIAN: Buat Konsep Surat Keluar (Input Manual Tanpa Wajib PDF)
  */
 const buatKonsepSuratKeluar = async (req, res) => {
   uploadPdfKeluar(req, res, async (err) => {
@@ -49,31 +49,76 @@ const buatKonsepSuratKeluar = async (req, res) => {
 
     try {
       const { no_draft, jenis_naskah, sifat, lampiran, perihal, id_bagian_tujuan, isi_ringkas } = req.body;
-      const idBagianPengirim = req.user.id_bagian;
-      const fileName = req.file ? req.file.filename : 'draft_v1.pdf';
+      const idBagianPengirim = req.user.id_bagian || req.body.id_bagian_pengirim;
+      const fileName = req.file
+        ? req.file.filename
+        : `${String(no_draft || 'draft').replace(/[^a-zA-Z0-9]/g, '_')}_v1.pdf`;
 
       if (!no_draft || !perihal || !id_bagian_tujuan || !isi_ringkas) {
-        return res.status(400).json({ success: false, message: 'Semua bidang konsep surat keluar wajib diisi.' });
+        return res.status(400).json({
+          success: false,
+          message: 'Semua bidang konsep surat keluar wajib diisi.'
+        });
       }
 
-      // 1. Simpan data induk surat_keluar
+      // Deteksi kolom aktual pada tabel surat_keluar agar tidak error "Unknown column"
+      const [cols] = await db.query('SHOW COLUMNS FROM surat_keluar');
+      const existingCols = new Set(cols.map((c) => c.Field));
+
+      const kolomPengirim = existingCols.has('id_bagian_pengirim')
+        ? 'id_bagian_pengirim'
+        : 'id_bagian_pembuat';
+
+      const insertFields = [
+        'no_draft',
+        'jenis_naskah',
+        'sifat',
+        'perihal',
+        kolomPengirim,
+        'id_bagian_tujuan',
+        'isi_ringkas',
+        'status_persetujuan'
+      ];
+      const insertValues = [
+        no_draft,
+        jenis_naskah || 'Nota Dinas',
+        sifat || 'Biasa',
+        perihal,
+        idBagianPengirim,
+        Number(id_bagian_tujuan),
+        isi_ringkas,
+        'PENGAJUAN_KE_KEPALA_BADAN'
+      ];
+
+      if (existingCols.has('lampiran')) {
+        insertFields.push('lampiran');
+        insertValues.push(lampiran || '-');
+      }
+
+      if (existingCols.has('tgl_dibuat')) {
+        insertFields.push('tgl_dibuat');
+        insertValues.push(new Date());
+      } else if (existingCols.has('created_at')) {
+        insertFields.push('created_at');
+        insertValues.push(new Date());
+      }
+
+      const placeholders = insertFields.map(() => '?').join(', ');
       const [insertSurat] = await db.query(
-        `INSERT INTO surat_keluar 
-         (no_draft, jenis_naskah, sifat, lampiran, perihal, id_bagian_pengirim, id_bagian_tujuan, isi_ringkas, status_persetujuan, tgl_dibuat)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENGAJUAN_KE_KEPALA_BADAN', NOW())`,
-        [no_draft, jenis_naskah || 'Nota Dinas', sifat || 'Biasa', lampiran || '-', perihal, idBagianPengirim, id_bagian_tujuan, isi_ringkas]
+        `INSERT INTO surat_keluar (${insertFields.join(', ')}) VALUES (${placeholders})`,
+        insertValues
       );
 
       const suratId = insertSurat.insertId;
 
-      // 2. Simpan Berkas Versi 1 ke surat_keluar_versi_file
+      // Simpan metadata Versi 1 ke surat_keluar_versi_file
       await db.query(
         `INSERT INTO surat_keluar_versi_file (id_surat_keluar, versi_ke, nama_file, catatan_revisi, uploaded_by, uploaded_at)
-         VALUES (?, 1, ?, 'Draft awal pengajuan konsep naskah', ?, NOW())`,
+         VALUES (?, 1, ?, 'Draft naskah manual (tanpa lampiran PDF)', ?, NOW())`,
         [suratId, fileName, req.user.id]
       );
 
-      // 3. Catat Log Audit
+      // Catat Log Audit
       await catatLogAktivitas({
         userId: req.user.id,
         role: req.user.role,
@@ -89,7 +134,10 @@ const buatKonsepSuratKeluar = async (req, res) => {
       });
     } catch (error) {
       console.error('Error buatKonsepSuratKeluar:', error);
-      return res.status(500).json({ success: false, message: 'Gagal membuat konsep surat keluar.' });
+      return res.status(500).json({
+        success: false,
+        message: `Gagal membuat konsep surat keluar: ${error.sqlMessage || error.message}`
+      });
     }
   });
 };

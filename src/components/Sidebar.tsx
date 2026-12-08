@@ -4,9 +4,12 @@
  * Menampilkan Menu Utama Role tanpa bagian profil (profil sudah pindah ke Header)
  */
 
-import React from 'react';
+import React, {
+  useState
+} from 'react';
 import { usePersuratan } from '../context/PersuratanContext';
 import { UserRole } from '../types';
+import { createPortal } from 'react-dom';
 import {
   Inbox,
   FileCheck2,
@@ -22,7 +25,8 @@ import {
   LogOut,
   FileText,
   CheckCircle,
-  Archive
+  Archive,
+  Activity,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -40,7 +44,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectMenu,
   onOpenSchemaModal
 }) => {
-  const { currentUser, logout, suratMasukList, suratKeluarList } = usePersuratan();
+  const { currentUser, logout, suratMasukList, suratKeluarList, bagianList } = usePersuratan();
 
   if (!currentUser) return null;
 
@@ -60,6 +64,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
         return { label: role };
     }
   };
+
+  const standardRoles = ['LOKET', 'SEKRETARIAT', 'KEPALA_BADAN', 'KEPALA_BAGIAN', 'ADMIN'];
+  const bagianObj = bagianList?.find((b) => Number(b.id) === Number(currentUser.id_bagian));
+  const namaBagian = (currentUser.nama_bagian || bagianObj?.nama_bagian || '').toLowerCase();
+  const kodeBagian = (bagianObj?.kode_bagian || '').toLowerCase();
+
+  const effectiveRole = standardRoles.includes(currentUser.role)
+    ? currentUser.role
+    : namaBagian.includes('sekretariat') || kodeBagian.includes('sekr')
+      ? 'SEKRETARIAT'
+      : namaBagian.includes('loket') || kodeBagian === 'lk'
+        ? 'LOKET'
+        : !currentUser.id_bagian
+          ? 'KEPALA_BADAN'
+          : 'KEPALA_BAGIAN';
+
 
   const badgeInfo = getRoleBadge(currentUser.role);
 
@@ -101,6 +121,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     (sk) => sk.status_persetujuan === 'DITERIMA_BAGIAN_TUJUAN'
   ).length;
 
+  const [modalLogoutOpen, setModalLogoutOpen] = useState(false);
   const totalSiapArsip = suratMasukSiapArsipCount + suratKeluarSiapArsipCount;
 
   return (
@@ -130,7 +151,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
 
             {/* ROLE: LOKET */}
-            {currentUser.role === 'LOKET' && (
+            {effectiveRole === 'LOKET' && (
               <>
                 <button
                   onClick={() => handleItemClick('input')}
@@ -145,100 +166,115 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 >
                   <div className="flex items-center gap-2.5 truncate mr-2">
                     <ListFilter className={getIconClass(activeMenu === 'daftar')} />
-                    <span className="truncate">Daftar Surat Diinput</span>
+                    <span className="truncate">Daftar Surat Masuk</span>
                   </div>
                 </button>
               </>
             )}
 
-            {/* ROLE: SEKRETARIAT */}
-            {currentUser.role === 'SEKRETARIAT' && (
+            {/* ROLE: SEKRETARIAT & SEKRETARIS */}
+            {effectiveRole === 'SEKRETARIAT' && (
               <>
-                <button
-                  onClick={() => handleItemClick('verifikasi')}
-                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'verifikasi')}`}
-                >
-                  <div className="flex items-center gap-2.5 truncate mr-2">
-                    <FileCheck2 className={getIconClass(activeMenu === 'verifikasi')} />
-                    <span className="truncate">Verifikasi Surat Masuk</span>
-                  </div>
-                  {totalMenungguVerifikasi.length > 0 && (
-                    <span className="text-[11px] font-mono font-bold text-white bg-red-600 px-2 py-0.5 rounded-full">
-                      {totalMenungguVerifikasi.length}
-                    </span>
-                  )}
-                </button>
-                <button
-                  onClick={() => handleItemClick('terverifikasi')}
-                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'terverifikasi')}`}
-                >
-                  <div className="flex items-center gap-2.5 truncate mr-2">
-                    <CheckCircle className={getIconClass(activeMenu === 'terverifikasi')} />
-                    <span className="truncate">Daftar Terverifikasi</span>
-                  </div>
-                </button>
-                <button
-                  onClick={() => handleItemClick('pengembalian')}
-                  className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'pengembalian')}`}
-                >
-                  <Inbox className={getIconClass(activeMenu === 'pengembalian')} />
-                  <span>Pengembalian Surat</span>
-                </button>
-                <button
-                  onClick={() => handleItemClick('penerusan')}
-                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(
-                    activeMenu === 'penerusan' || activeMenu === 'penerusan_kaban' || activeMenu === 'penerusan_bagian'
-                  )}`}
-                >
-                  <div className="flex items-center gap-2.5 truncate mr-2">
-                    <Send
-                      className={getIconClass(
-                        activeMenu === 'penerusan' || activeMenu === 'penerusan_kaban' || activeMenu === 'penerusan_bagian'
+                {String(currentUser.role).toUpperCase() === 'SEK' ||
+                  String(currentUser.role).toUpperCase() === 'SEKRETARIS' ||
+                  String(currentUser.role).toUpperCase().includes('SEKRETARIS') ? (
+                  <>
+                    <button
+                      onClick={() => handleItemClick('disposisi_sekretaris')}
+                      className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'disposisi_sekretaris' || activeMenu === 'verifikasi')}`}
+                    >
+                      <div className="flex items-center gap-2.5 truncate mr-2">
+                        <Inbox className={getIconClass(activeMenu === 'disposisi_sekretaris' || activeMenu === 'verifikasi')} />
+                        <span className="truncate">Disposisi Masuk Sekretaris</span>
+                      </div>
+                    </button>
+
+                    <button
+                      onClick={() => handleItemClick('rekapitulasiBulanan')}
+                      className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'rekapitulasiBulanan')}`}
+                    >
+                      <BarChart3 className={getIconClass(activeMenu === 'rekapitulasiBulanan')} />
+                      <span>Laporan Rekapitulasi</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => handleItemClick('verifikasi')}
+                      className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'verifikasi')}`}
+                    >
+                      <div className="flex items-center gap-2.5 truncate mr-2">
+                        <FileCheck2 className={getIconClass(activeMenu === 'verifikasi')} />
+                        <span className="truncate">Verifikasi Surat Masuk</span>
+                      </div>
+                      {totalMenungguVerifikasi.length > 0 && (
+                        <span className="text-[11px] font-mono font-bold text-white bg-red-600 px-2 py-0.5 rounded-full">
+                          {totalMenungguVerifikasi.length}
+                        </span>
                       )}
-                    />
-                    <span className="truncate">Penerusan Surat</span>
-                  </div>
-                  {suratKeluarList.filter((sk) => sk.status_persetujuan === 'DISETUJUI_KEPALA_BADAN').length > 0 && (
-                    <span className="text-[11px] font-mono font-bold text-white bg-indigo-600 px-2 py-0.5 rounded-full">
-                      {suratKeluarList.filter((sk) => sk.status_persetujuan === 'DISETUJUI_KEPALA_BADAN').length}
-                    </span>
-                  )}
-                </button>
-                <button
-                  onClick={() => handleItemClick('status_penerusan')}
-                  className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'status_penerusan')}`}
-                >
-                  <ListOrdered className={getIconClass(activeMenu === 'status_penerusan')} />
-                  <span>Status Penerusan Surat</span>
-                </button>
+                    </button>
 
-                <button
-                  onClick={() => handleItemClick('arsip')}
-                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'arsip')}`}
-                >
-                  <div className="flex items-center gap-2.5 truncate mr-2">
-                    <Archive className={getIconClass(activeMenu === 'arsip')} />
-                    <span className="truncate">Arsip Surat</span>
-                  </div>
-                  {totalSiapArsip > 0 && (
-                    <span className="text-[11px] font-mono font-bold text-white bg-red-600 px-2 py-0.5 rounded-full">
-                      {totalSiapArsip}
-                    </span>
-                  )}
-                </button>
+                    <button
+                      onClick={() => handleItemClick('pengembalian')}
+                      className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'pengembalian')}`}
+                    >
+                      <Inbox className={getIconClass(activeMenu === 'pengembalian')} />
+                      <span>Pengembalian Surat</span>
+                    </button>
 
-                <button
-                  onClick={() => handleItemClick('rekapitulasiBulanan')}
-                  className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'rekapitulasiBulanan')}`}
-                >
-                  <BarChart3 className={getIconClass(activeMenu === 'rekapitulasiBulanan')} />
-                  <span>Laporan Rekapitulasi</span>
-                </button>
+                    <button
+                      onClick={() => handleItemClick('penerusan')}
+                      className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(
+                        activeMenu === 'penerusan' || activeMenu === 'penerusan_kaban' || activeMenu === 'penerusan_bagian'
+                      )}`}
+                    >
+                      <div className="flex items-center gap-2.5 truncate mr-2">
+                        <Send
+                          className={getIconClass(
+                            activeMenu === 'penerusan' || activeMenu === 'penerusan_kaban' || activeMenu === 'penerusan_bagian'
+                          )}
+                        />
+                        <span className="truncate">Penerusan Surat</span>
+                      </div>
+                      {suratKeluarList.filter((sk) => sk.status_persetujuan === 'DISETUJUI_KEPALA_BADAN').length > 0 && (
+                        <span className="text-[11px] font-mono font-bold text-white bg-indigo-600 px-2 py-0.5 rounded-full">
+                          {suratKeluarList.filter((sk) => sk.status_persetujuan === 'DISETUJUI_KEPALA_BADAN').length}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      onClick={() => handleItemClick('status_penerusan')}
+                      className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'status_penerusan')}`}
+                    >
+                      <ListOrdered className={getIconClass(activeMenu === 'status_penerusan')} />
+                      <span>Status Penerusan Surat</span>
+                    </button>
+
+                    <button
+                      onClick={() => handleItemClick('arsip')}
+                      className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'arsip')}`}
+                    >
+                      <div className="flex items-center gap-2.5 truncate mr-2">
+                        <Archive className={getIconClass(activeMenu === 'arsip')} />
+                        <span className="truncate">Arsip Surat</span>
+                      </div>
+                    </button>
+
+                    <button
+                      onClick={() => handleItemClick('rekapitulasiBulanan')}
+                      className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'rekapitulasiBulanan')}`}
+                    >
+                      <BarChart3 className={getIconClass(activeMenu === 'rekapitulasiBulanan')} />
+                      <span>Laporan Rekapitulasi</span>
+                    </button>
+                  </>
+                )}
               </>
             )}
 
             {/* ROLE: KEPALA_BADAN */}
-            {currentUser.role === 'KEPALA_BADAN' && (
+            {effectiveRole === 'KEPALA_BADAN' && (
               <>
                 <button
                   onClick={() => handleItemClick('eksekutif')}
@@ -267,7 +303,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 >
                   <div className="flex items-center gap-2.5 mr-2">
                     <FileCheck2 className={getIconClass(activeMenu === 'persetujuan_keluar')} />
-                    <span className="text-[12px]">Pemeriksaan &amp; Persetujuan Surat Keluar</span>
+                    <span className="text-[12px] text-left">Pemeriksaan &amp; Persetujuan Surat Keluar</span>
                   </div>
                   {suratKeluarMenungguApproval.length > 0 && (
                     <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-mono font-bold">
@@ -275,11 +311,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </span>
                   )}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handleItemClick('pemantauan')}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer min-h-[44px] ${getMenuClass(activeMenu === 'pemantauan')}`}
+                >
+                  <Activity className={getIconClass(activeMenu === 'pemantauan')} />
+                  <span className="text-left">Pemantauan Posisi Surat</span>
+                </button>
               </>
             )}
 
             {/* ROLE: KEPALA_BAGIAN */}
-            {currentUser.role === 'KEPALA_BAGIAN' && (
+            {effectiveRole === 'KEPALA_BAGIAN' && (
               <>
                 <button
                   onClick={() => handleItemClick('masuk_bagian')}
@@ -330,7 +374,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
 
             {/* ROLE: ADMIN */}
-            {currentUser.role === 'ADMIN' && (
+            {effectiveRole === 'ADMIN' && (
               <>
                 <button
                   onClick={() => handleItemClick('rekap')}
@@ -369,7 +413,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="p-4 border-t border-slate-800 space-y-2 bg-slate-950/40">
 
           <button
-            onClick={logout}
+            onClick={() => setModalLogoutOpen(true)}
             className="w-full flex items-center justify-center gap-2 px-3 py-2.5 bg-red-950/60 hover:bg-red-900/80 text-red-300 hover:text-white rounded-xl text-xs font-bold transition border border-red-800/50 shadow-xs cursor-pointer min-h-[42px]"
           >
             <LogOut className="w-4 h-4 shrink-0" />
@@ -380,6 +424,51 @@ export const Sidebar: React.FC<SidebarProps> = ({
             BKPSDMD Kota Bitung • Sulawesi Utara
           </p>
         </div>
+        {modalLogoutOpen &&
+          createPortal(
+            <div
+              style={{ zIndex: 9999 }}
+              className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-[9999]"
+            >
+              <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+                <div className="flex items-start gap-3">
+                  <div className="p-3 bg-red-100 text-red-600 rounded-xl shrink-0">
+                    <LogOut className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-900">
+                      Yakin ingin meninggalkan sistem?
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                      Apakah Anda yakin ingin keluar dari akun E-Surat BKPSDMD Kota Bitung?
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setModalLogoutOpen(false)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer transition"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalLogoutOpen(false);
+                      logout(); // Sesuaikan dengan nama fungsi logout di file Anda
+                    }}
+                    className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-bold shadow-xs inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Ya, Keluar</span>
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body
+          )}
       </aside>
     </>
   );

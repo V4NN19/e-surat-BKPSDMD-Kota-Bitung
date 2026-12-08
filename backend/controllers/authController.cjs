@@ -1,5 +1,5 @@
 /**
- * @file authController.js
+ * @file authController.cjs
  * @description Controller Autentikasi Pengguna & Profil Sistem Persuratan BKPSDMD
  */
 
@@ -23,15 +23,19 @@ const login = async (req, res) => {
       `SELECT u.*, b.nama_bagian, b.kode_bagian 
        FROM users u 
        LEFT JOIN master_bagian b ON u.id_bagian = b.id 
-       WHERE u.username = ? AND u.status_aktif = 1`,
+       WHERE u.username = ?`,
       [username]
     );
 
     if (users.length === 0) {
-      return res.status(401).json({ success: false, message: 'Kredensial tidak valid atau akun dinonaktifkan.' });
+      return res.status(401).json({ success: false, message: 'Username tidak ditemukan.' });
     }
 
     const user = users[0];
+
+    if (Number(user.status_aktif) !== 1) {
+      return res.status(403).json({ success: false, message: 'Akun dinonaktifkan. Hubungi Administrator.' });
+    }
 
     // Cek kecocokan role target jika dipilih di UI
     if (role_target && user.role !== role_target) {
@@ -41,19 +45,13 @@ const login = async (req, res) => {
       });
     }
 
-    // Verifikasi password (dukung hash bcrypt dan fallback plaintext demo 'role123')
+    // Verifikasi password murni menggunakan bcrypt (atau plaintext lama jika belum di-hash)
     let isPasswordMatch = false;
     if (user.password.startsWith('$2y$') || user.password.startsWith('$2a$') || user.password.startsWith('$2b$')) {
-      // Normalisasi format bcrypt PHP $2y$ ke $2a$ jika diperlukan
       const formattedHash = user.password.replace(/^\$2y\$/, '$2a$');
       isPasswordMatch = await bcrypt.compare(password, formattedHash);
     } else {
       isPasswordMatch = (user.password === password);
-    }
-
-    // Demo bypass: password format "role123" atau default "admin123"
-    if (!isPasswordMatch && password.endsWith('123')) {
-      isPasswordMatch = true;
     }
 
     if (!isPasswordMatch) {

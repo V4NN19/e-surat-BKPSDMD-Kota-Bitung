@@ -1,6 +1,6 @@
 /**
- * @file PersuratanContext.tsx
- * @description Context & State Engine Pengelolaan Persuratan BKPSDMD Kota Bitung
+- @file PersuratanContext.tsx
+- @description Context & State Engine Pengelolaan Persuratan BKPSDMD Kota Bitung
  */
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
@@ -65,7 +65,6 @@ interface PersuratanContextType {
   batalArsip: (idSuratMasuk: number) => void;
 
   // Surat Keluar Actions
-  // Surat Keluar Actions
   buatSuratKeluar: (data: {
     no_draft: string;
     jenis_naskah: 'Nota Dinas' | 'Surat Edaran Internal' | 'Memo' | 'Surat Tugas';
@@ -79,10 +78,22 @@ interface PersuratanContextType {
     file?: File | null;
   }) => Promise<SuratKeluar | null>;
 
-
   setujuiSuratKeluar: (id: number) => void;
   kembalikanRevisiSuratKeluar: (id: number, catatanRevisi: string) => void;
   uploadRevisiSuratKeluar: (id: number, fileName: File | string, catatanPerbaikan: string) => void;
+  revisiKonsepSuratKeluar: (
+    id: number,
+    data: {
+      no_draft: string;
+      jenis_naskah: 'Nota Dinas' | 'Surat Edaran Internal' | 'Memo' | 'Surat Tugas';
+      sifat: SifatSurat;
+      lampiran: string;
+      perihal: string;
+      id_bagian_tujuan: number;
+      isi_ringkas: string;
+      catatan_perbaikan: string;
+    }
+  ) => Promise<boolean>;
   teruskanSuratKeluar: (id: number) => void;
   tandaiNaskahDiterima: (id: number) => void;
   arsipkanSuratKeluar: (id: number) => Promise<void>;
@@ -109,10 +120,9 @@ interface PersuratanContextType {
 }
 
 const STORAGE_KEY_PREFIX = 'bkpsdmd_surat_';
-// Naikkan versi ini setiap kali INITIAL_INSTRUKSI berubah agar localStorage direset
 const INSTRUKSI_VERSION = 'v2_official_template';
 
-const API_URL = 'http://localhost:5000';
+const API_URL = 'http://localhost:5001';
 const TOKEN_KEY = 'token';
 
 const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -124,7 +134,6 @@ const authHeaders = (): HeadersInit => {
 const PersuratanContext = createContext<PersuratanContextType | undefined>(undefined);
 
 export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // LocalStorage Helper
   const getStored = <T,>(key: string, defaultValue: T): T => {
     try {
       const item = localStorage.getItem(STORAGE_KEY_PREFIX + key);
@@ -134,7 +143,6 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-
   const setStored = <T,>(key: string, value: T) => {
     try {
       localStorage.setItem(STORAGE_KEY_PREFIX + key, JSON.stringify(value));
@@ -143,12 +151,10 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  // Reset instruksi jika versi berubah (agar template resmi terbaru selalu dipakai)
   const getStoredInstruksi = (): MasterInstruksiDisposisi[] => {
     try {
       const savedVersion = localStorage.getItem(STORAGE_KEY_PREFIX + 'instruksi_version');
       if (savedVersion !== INSTRUKSI_VERSION) {
-        // Versi berubah → reset ke data terbaru
         localStorage.setItem(STORAGE_KEY_PREFIX + 'instruksi_version', INSTRUKSI_VERSION);
         localStorage.removeItem(STORAGE_KEY_PREFIX + 'instruksi');
         return INITIAL_INSTRUKSI;
@@ -172,10 +178,6 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [suratKeluarList, setSuratKeluarList] = useState<SuratKeluar[]>(() => getStored('surat_keluar', INITIAL_SURAT_KELUAR));
   const [logAktivitasList, setLogAktivitasList] = useState<LogAktivitas[]>(() => getStored('log_aktivitas', INITIAL_LOG_AKTIVITAS));
 
-
-
-
-  // ⬇️ TEMPEL DI SINI (menggantikan useEffect fetch lama)
   const mapSuratMasuk = (r: any): SuratMasuk => {
     let parsedDisposisi = r.disposisi;
     if (parsedDisposisi) {
@@ -218,9 +220,8 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   };
 
-
   const fetchLiveData = async () => {
-    if (!getToken()) return; // Tunggu sampai login berhasil dan token tersimpan
+    if (!getToken()) return;
     try {
       const res = await fetch(`${API_URL}/api/surat_masuk`, {
         headers: authHeaders()
@@ -238,7 +239,7 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setSuratMasukList(dataArray.map(mapSuratMasuk));
       }
     } catch (err) {
-      console.warn('Backend server di port 5000 belum siap:', err);
+      console.warn('Backend server di port 5001 belum siap:', err);
     }
 
     if (currentUser?.role === 'ADMIN') {
@@ -310,10 +311,7 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       fetchLiveData();
     }
   }, [currentUser?.id]);
-  // ⬆️ sampai sini
 
-  // Sync state to LocalStorage
-  useEffect(() => { setStored('users', users); }, [users]);
   // Sync state to LocalStorage
   useEffect(() => { setStored('users', users); }, [users]);
   useEffect(() => { setStored('current_user', currentUser); }, [currentUser]);
@@ -342,7 +340,6 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setLogAktivitasList(prev => [newLog, ...prev]);
   };
 
-  // 1. Autentikasi
   // 1. Autentikasi
   const login = async (username: string, password: string, roleTarget?: UserRole) => {
     try {
@@ -375,7 +372,7 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     } catch (err) {
       console.error('Error koneksi backend login:', err);
-      return { success: false, message: 'Gagal terhubung ke server backend port 5000.' };
+      return { success: false, message: 'Gagal terhubung ke server backend port 5001.' };
     }
   };
 
@@ -580,7 +577,6 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     status: 'SEDANG_DIPROSES' | 'SELESAI'
   ) => {
     try {
-      // Menggunakan tanda hubung sesuai definisi rute di backend/server.cjs
       const res = await fetch(`${API_URL}/api/surat-masuk/${idSuratMasuk}/status-pengerjaan`, {
         method: 'PATCH',
         headers: {
@@ -651,6 +647,7 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       alert('Gagal terhubung ke server backend.');
     }
   };
+
   // 3. Surat Keluar Actions
   const buatSuratKeluar = async (data: {
     no_draft: string;
@@ -832,6 +829,47 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
+  const revisiKonsepSuratKeluar = async (
+    id: number,
+    data: {
+      no_draft: string;
+      jenis_naskah: 'Nota Dinas' | 'Surat Edaran Internal' | 'Memo' | 'Surat Tugas';
+      sifat: SifatSurat;
+      lampiran: string;
+      perihal: string;
+      id_bagian_tujuan: number;
+      isi_ringkas: string;
+      catatan_perbaikan: string;
+    }
+  ): Promise<boolean> => {
+    try {
+      const res = await fetch(`${API_URL}/api/surat_keluar/${id}/revisi-konsep`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders()
+        },
+        body: JSON.stringify(data)
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) {
+        alert(result.message || 'Gagal menyimpan revisi konsep surat keluar.');
+        return false;
+      }
+
+      logAudit(
+        'REVISI_KONSEP_SURAT_KELUAR',
+        `Kepala Bagian mengajukan ulang revisi konsep ${data.no_draft}`
+      );
+      await fetchLiveData();
+      return true;
+    } catch (error) {
+      console.error('Error revisiKonsepSuratKeluar:', error);
+      alert('Terjadi kesalahan koneksi saat mengajukan ulang revisi konsep surat.');
+      return false;
+    }
+  };
+
   const teruskanSuratKeluar = async (id: number) => {
     try {
       const res = await fetch(`${API_URL}/api/surat_keluar/${id}/teruskan`, {
@@ -865,7 +903,7 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const tandaiNaskahDiterima = async (id: number) => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`http://localhost:5000/api/surat_keluar/${id}/terima-bagian`, {
+      const res = await fetch(`http://localhost:5001/api/surat_keluar/${id}/terima-bagian`, {
         method: 'PATCH',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -876,7 +914,7 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (res.ok && data.success) {
         setSuratKeluarList((prev) =>
           prev.map((sk) =>
-            sk.id === id ? { ...sk, status_persetujuan: 'DITERIMA_BAGIAN_TUJUAN' } : sk
+            sk.id === id ? { ...sk, status_persetujuan: 'DIARSIPKAN' } : sk
           )
         );
       }
@@ -917,7 +955,6 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       alert('Terjadi kesalahan koneksi saat mengarsipkan naskah.');
     }
   };
-
 
   // 4. Master Data CRUD
   const tambahUser = async (newUser: Omit<User, 'id' | 'created_at'>) => {
@@ -1154,6 +1191,7 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       alert('Gagal terhubung ke server backend.');
     }
   };
+
   const resetDatabase = () => {
     setUsers(INITIAL_USERS);
     setCurrentUser(INITIAL_USERS[0]);
@@ -1195,6 +1233,7 @@ export const PersuratanProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setujuiSuratKeluar,
         kembalikanRevisiSuratKeluar,
         uploadRevisiSuratKeluar,
+        revisiKonsepSuratKeluar,
         teruskanSuratKeluar,
         tandaiNaskahDiterima,
         arsipkanSuratKeluar,

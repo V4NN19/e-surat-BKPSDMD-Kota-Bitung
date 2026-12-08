@@ -32,7 +32,8 @@ import {
   CheckCircle2,
   AlertTriangle,
   Eye,
-  EyeOff
+  EyeOff,
+  X
 } from 'lucide-react';
 
 interface AdminDashboardProps {
@@ -113,6 +114,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [masterField2, setMasterField2] = useState(''); // Keterangan / Nama Bagian
   const [showPassword, setShowPassword] = useState(false);
 
+  // State Filter & Tab Rekapitulasi (Sama dengan Role Sekretariat)
+  const currentYear = new Date().getFullYear();
+  const [jenisRekap, setJenisRekap] = useState<'mingguan' | 'bulanan' | 'tahunan'>('bulanan');
+  const [tahunRekap, setTahunRekap] = useState<number>(currentYear);
+  const [bulanRekap, setBulanRekap] = useState<number>(new Date().getMonth());
+  const [offset5Tahun, setOffset5Tahun] = useState<number>(0);
+  const [tabTampilanRekap, setTabTampilanRekap] = useState<'grafik' | 'tabel'>('grafik');
+  const [halamanTabelRekap, setHalamanTabelRekap] = useState<number>(1);
+
   // Open Modal Tambah/Edit User
   const handleOpenUserModal = (user?: User) => {
     if (user) {
@@ -170,6 +180,118 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       alert('Pengguna baru berhasil ditambahkan!');
     }
     setModalUserOpen(false);
+  };
+
+  // State Manajemen Role (Terhubung ke Database master_roles)
+  const [rolesList, setRolesList] = useState<
+    { id: number; kode_role: string; nama_role: string; deskripsi?: string }[]
+  >([
+    { id: 1, kode_role: 'LOKET', nama_role: 'Petugas Loket' },
+    { id: 2, kode_role: 'SEKRETARIAT', nama_role: 'Sekretariat' },
+    { id: 3, kode_role: 'KEPALA_BADAN', nama_role: 'Kepala Badan' },
+    { id: 4, kode_role: 'KEPALA_BAGIAN', nama_role: 'Kepala Bagian' },
+    { id: 5, kode_role: 'ADMIN', nama_role: 'Administrator' },
+  ]);
+  const [modalRoleOpen, setModalRoleOpen] = useState(false);
+  const [kodeRoleBaru, setKodeRoleBaru] = useState('');
+  const [namaRoleBaru, setNamaRoleBaru] = useState('');
+  const [deskripsiRoleBaru, setDeskripsiRoleBaru] = useState('');
+  const [isSavingRole, setIsSavingRole] = useState(false);
+
+  const fetchRolesFromDb = React.useCallback(async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch('http://localhost:5001/api/roles', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          setRolesList(data);
+        }
+      }
+    } catch (err) {
+      console.error('Gagal mengambil daftar role:', err);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    fetchRolesFromDb();
+  }, [fetchRolesFromDb]);
+
+  const handleSimpanRoleBaru = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!kodeRoleBaru.trim() || !namaRoleBaru.trim()) {
+      alert('Kode Role dan Nama Role wajib diisi.');
+      return;
+    }
+
+    try {
+      setIsSavingRole(true);
+      const token = localStorage.getItem('token');
+      const res = await fetch('http://localhost:5001/api/roles', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          kode_role: kodeRoleBaru.trim(),
+          nama_role: namaRoleBaru.trim(),
+          deskripsi: deskripsiRoleBaru.trim() || null,
+        }),
+      });
+
+      const result = await res.json();
+      if (!res.ok || !result.success) {
+        alert(result.message || 'Gagal menambahkan role baru.');
+        return;
+      }
+
+      await fetchRolesFromDb();
+      setKodeRoleBaru('');
+      setNamaRoleBaru('');
+      setDeskripsiRoleBaru('');
+      setModalRoleOpen(false);
+      alert(`Role "${result.data?.kode_role}" berhasil disimpan ke database!`);
+    } catch (err) {
+      console.error(err);
+      alert('Terjadi kesalahan koneksi ke server.');
+    } finally {
+      setIsSavingRole(false);
+    }
+  };
+
+  const handleHapusRole = async (id: number, kodeRole: string) => {
+    const roleBawaan = ['LOKET', 'SEKRETARIAT', 'KEPALA_BADAN', 'KEPALA_BAGIAN', 'ADMIN'];
+    if (roleBawaan.includes(kodeRole)) {
+      alert(`Role bawaan sistem (${kodeRole}) tidak dapat dihapus.`);
+      return;
+    }
+
+    if (!window.confirm(`Hapus role "${kodeRole}" dari database?`)) return;
+
+    try {
+      const token =
+        localStorage.getItem('token') ||
+        localStorage.getItem('auth_token') ||
+        localStorage.getItem('esurat_token') ||
+        '';
+      const res = await fetch(`http://localhost:5001/api/roles/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) {
+        alert(result.message || 'Gagal menghapus role.');
+        return;
+      }
+      await fetchRolesFromDb();
+      alert(`Role "${kodeRole}" berhasil dihapus.`);
+    } catch (err) {
+      console.error(err);
+      alert('Terjadi kesalahan koneksi ke server.');
+    }
   };
 
   // Open Modal Master
@@ -501,22 +623,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           {/* Table Pengguna */}
           <div className="bg-white p-6 rounded-2xl shadow-xs border border-slate-200 space-y-4">
-            <div className="pb-3 border-b border-slate-100 flex items-center justify-between">
+            <div className="pb-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">
                   Daftar Pengguna Sistem Persuratan BKPSDMD
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Role-Based Access Control (LOKET, SEKRETARIAT, KEPALA_BADAN, KEPALA_BAGIAN, ADMIN)
+                  Role-Based Access Control ({rolesList.map((r) => r.kode_role).join(', ')})
                 </p>
               </div>
-              <button
-                onClick={() => handleOpenUserModal()}
-                className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Tambah Pengguna Baru</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setModalRoleOpen(true)}
+                  className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-emerald-300 text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Tambah Role</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenUserModal()}
+                  className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Tambah Pengguna Baru</span>
+                </button>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -805,345 +938,708 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
-      {/* 3. TAB REKAPITULASI BULANAN */}
+      {/* 3. TAB REKAPITULASI PERSURATAN (SAMA PERSIS DENGAN ROLE SEKRETARIAT) */}
+      {!isStatusView && activeTab === 'rekap' && (() => {
+        const NAMA_BULAN = [
+          'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+          'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+        ];
 
-      {
-        !isStatusView && activeTab === 'rekap' && (() => {
-          // Data rekapitulasi 12 bulan
-          const rekapitulasiBulanan = rekapBulananDb;
-          const handleExportPDF = () => {
-            const tahun = new Date().getFullYear();
-            const totalMasuk = rekapitulasiBulanan.reduce((sum: number, r: any) => sum + (r.masuk || 0), 0);
-            const totalKeluar = rekapitulasiBulanan.reduce((sum: number, r: any) => sum + (r.keluar || 0), 0);
-            const totalDisposisi = rekapitulasiBulanan.reduce((sum: number, r: any) => sum + (r.disposisi || 0), 0);
-            const totalRasio = totalMasuk > 0 ? Math.round((totalDisposisi / totalMasuk) * 100) : 0;
+        const BULAN_MAP: Record<string, number> = {
+          jan: 0, januari: 0,
+          feb: 1, februari: 1,
+          mar: 2, maret: 2,
+          apr: 3, april: 3,
+          mei: 4, may: 4,
+          jun: 5, juni: 5,
+          jul: 6, juli: 6,
+          agu: 7, agt: 7, agustus: 7, aug: 7,
+          sep: 8, sept: 8, september: 8,
+          okt: 9, oktober: 9, oct: 9,
+          nov: 10, november: 10,
+          des: 11, desember: 11, dec: 11,
+        };
 
-            const rowsHtml = rekapitulasiBulanan
-              .map((r: any, idx: number) => {
-                const rasio = r.masuk > 0 ? Math.min(100, Math.round((r.disposisi / r.masuk) * 100)) : 0;
-                return `
-        <tr>
-          <td style="text-align:center;">${idx + 1}</td>
-          <td>${r.bulan}</td>
-          <td style="text-align:center;">${r.masuk}</td>
-          <td style="text-align:center;">${r.keluar}</td>
-          <td style="text-align:center;">${r.disposisi}</td>
-          <td style="text-align:center;">${rasio}%</td>
-        </tr>
-      `;
-              })
-              .join('');
-            const logoUrl = new URL(LOGO_KOTA_BITUNG_SULAWESI_UTARA, window.location.origin).href;
-            const printWindow = window.open('', '_blank', 'width=900,height=700');
-            if (!printWindow) return;
+        // Helper parsing tanggal fleksibel (ISO string maupun format Indonesia "03 Des 2026")
+        const parseTanggal = (raw?: string | null): Date | null => {
+          if (!raw) return null;
+          const direct = new Date(raw);
+          if (!isNaN(direct.getTime())) return direct;
 
-            printWindow.document.write(`
-    <html>
-      <head>
-        <title>Laporan Rekapitulasi Persuratan BKPSDMD ${tahun}</title>
-        <style>
-          @page { size: A4; margin: 16mm; }
-          body { font-family: Arial, sans-serif; color: #0f172a; margin: 0; }
-          .kop { text-align: center; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 18px; }
-          .kop h2 { margin: 0; font-size: 14pt; }
-          .kop h3 { margin: 2px 0; font-size: 12pt; }
-          .kop p { margin: 4px 0 0; font-size: 10pt; color: #475569; }
-          table { width: 100%; border-collapse: collapse; font-size: 10pt; }
-          th, td { border: 1px solid #cbd5e1; padding: 8px 10px; }
-          th { background-color: #047857; color: #ffffff; }
-          tfoot td { background-color: #f1f5f9; font-weight: bold; }
-          .ttd { margin-top: 36px; float: right; width: 240px; text-align: left; font-size: 10pt; }
-        </style>
-      </head>
-      <body>
-        <div class="kop">
-        <img
-    src="${logoUrl}"
-    alt="Logo Kota Bitung"
-    style="height: 64px; width: auto; display: block; margin: 0 auto 8px auto;"
-  />
-          <h3>
-          PEMERINTAH KOTA BITUNG
-          </h3>
-          <h2>BADAN KEPEGAWAIAN DAN PENGEMBANGAN SUMBER DAYA MANUSIA DAERAH</h2>
-          <p>Laporan Rekapitulasi Aktivitas Persuratan Digital — Tahun ${tahun}</p>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>No</th>
-              <th>Bulan Pelaporan</th>
-              <th>Surat Masuk</th>
-              <th>Surat Keluar</th>
-              <th>Disposisi</th>
-              <th>Rasio Selesai</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
-          <tfoot>
-            <tr>
-              <td colspan="2" style="text-align:center;">TOTAL</td>
-              <td style="text-align:center;">${totalMasuk}</td>
-              <td style="text-align:center;">${totalKeluar}</td>
-              <td style="text-align:center;">${totalDisposisi}</td>
-              <td style="text-align:center;">${totalRasio}%</td>
-            </tr>
-          </tfoot>
-        </table>
-        <div class="ttd">
-          <p>Bitung, ${new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}<br/>Kepala BKPSDMD Kota Bitung,</p>
-          <br/><br/><br/>
-          <p><strong>______________________________</strong></p>
-        </div>
-      </body>
-    </html>
-  `);
+          const parts = raw.trim().split(/[\s\-/]+/);
+          if (parts.length >= 3) {
+            const day = parseInt(parts[0], 10);
+            const monthKey = parts[1].toLowerCase();
+            const year = parseInt(parts[2], 10);
+            if (!isNaN(day) && monthKey in BULAN_MAP && !isNaN(year)) {
+              return new Date(year, BULAN_MAP[monthKey], day);
+            }
+          }
+          return null;
+        };
 
-            printWindow.document.close();
-            printWindow.focus();
-            setTimeout(() => {
-              printWindow.print();
-              printWindow.close();
-            }, 300);
-          };
+        // Helper ambil tanggal surat keluar dari semua kemungkinan nama kolom DB
+        const getTanggalSuratKeluar = (sk: any): Date | null => {
+          const rawDate =
+            sk.tgl_dibuat ||
+            sk.tgl_buat ||
+            sk.tgl_disetujui ||
+            sk.tgl_surat ||
+            sk.tgl_input ||
+            sk.created_at ||
+            sk.versi_file?.[0]?.uploaded_at;
+          if (!rawDate) return null;
+          if (rawDate instanceof Date && !isNaN(rawDate.getTime())) return rawDate;
+          return parseTanggal(String(rawDate));
+        };
 
+        // Kumpulkan daftar tahun tersedia (tahun ini + 4 tahun sebelumnya + tahun dari data surat)
+        const yearSet = new Set<number>([
+          currentYear,
+          currentYear - 1,
+          currentYear - 2,
+          currentYear - 3,
+          currentYear - 4,
+        ]);
+        suratMasukList.forEach((s) => {
+          const d = parseTanggal(s.tgl_input || s.tgl_surat);
+          if (d) yearSet.add(d.getFullYear());
+        });
+        suratKeluarList.forEach((sk) => {
+          const d = getTanggalSuratKeluar(sk);
+          if (d) yearSet.add(d.getFullYear());
+        });
+        const daftarTahun = Array.from(yearSet).sort((a, b) => b - a);
 
-          const maxChartValue = Math.max(...rekapitulasiBulanan.map((r) => Math.max(r.masuk, r.keluar, r.disposisi))) || 50;
+        // Rentang 5 tahun aktif untuk mode Tahunan
+        const tahunMaksimal = daftarTahun[0] || currentYear;
+        const tahunMinimal = daftarTahun[daftarTahun.length - 1] || currentYear - 4;
+        const maxOffset5Tahun = Math.max(0, Math.floor((tahunMaksimal - tahunMinimal) / 5));
+        const offsetAman = Math.min(offset5Tahun, maxOffset5Tahun);
 
-          // Fungsi Ekspor CSV / Excel
-          const handleExportCSV = () => {
-            const tahun = new Date().getFullYear();
-            const totalMasuk = rekapitulasiBulanan.reduce((sum: number, r: any) => sum + (r.masuk || 0), 0);
-            const totalKeluar = rekapitulasiBulanan.reduce((sum: number, r: any) => sum + (r.keluar || 0), 0);
-            const totalDisposisi = rekapitulasiBulanan.reduce((sum: number, r: any) => sum + (r.disposisi || 0), 0);
-            const totalRasio = totalMasuk > 0 ? Math.round((totalDisposisi / totalMasuk) * 100) : 0;
+        const tahunAkhirBlok = tahunMaksimal - offsetAman * 5;
+        const tahunAwalBlok = tahunAkhirBlok - 4;
+        const limaTahunAktif = Array.from({ length: 5 }, (_, idx) => tahunAwalBlok + idx);
 
-            const rowsHtml = rekapitulasiBulanan
-              .map((r: any) => {
-                const rasio = r.masuk > 0 ? Math.min(100, Math.round((r.disposisi / r.masuk) * 100)) : 0;
-                return `
-        <tr>
-          <td style="border:1px solid #cbd5e1; padding:6px 10px;">${r.bulan}</td>
-          <td style="border:1px solid #cbd5e1; padding:6px 10px; text-align:center;">${r.masuk}</td>
-          <td style="border:1px solid #cbd5e1; padding:6px 10px; text-align:center;">${r.keluar}</td>
-          <td style="border:1px solid #cbd5e1; padding:6px 10px; text-align:center;">${r.disposisi}</td>
-          <td style="border:1px solid #cbd5e1; padding:6px 10px; text-align:center;">${rasio}%</td>
-        </tr>
-      `;
-              })
-              .join('');
+        // Hitung data rekapan sesuai filter yang dipilih
+        let dataRekap: { label: string; shortLabel: string; masuk: number; keluar: number; disposisi: number }[] = [];
 
-            const tableHtml = `
-    <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
-    <head><meta charset="utf-8" /></head>
-    <body>
-      <table>
-        <tr>
-          <td colspan="5" style="font-size:14pt; font-weight:bold;">REKAPITULASI PERSURATAN E-SURAT BKPSDMD KOTA BITUNG</td>
-        </tr>
-        <tr>
-          <td colspan="5" style="font-size:10pt; color:#475569;">Tahun Pelaporan: ${tahun}</td>
-        </tr>
-        <tr><td colspan="5"></td></tr>
-        <thead>
-          <tr style="background-color:#047857; color:#ffffff; font-weight:bold;">
-            <th style="border:1px solid #047857; padding:8px 12px;">Bulan Pelaporan</th>
-            <th style="border:1px solid #047857; padding:8px 12px;">Surat Masuk (Registrasi)</th>
-            <th style="border:1px solid #047857; padding:8px 12px;">Surat Keluar Internal</th>
-            <th style="border:1px solid #047857; padding:8px 12px;">Disposisi Diterbitkan</th>
-            <th style="border:1px solid #047857; padding:8px 12px;">Rasio Penyelesaian</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${rowsHtml}
-          <tr style="background-color:#f1f5f9; font-weight:bold;">
-            <td style="border:1px solid #cbd5e1; padding:8px 10px;">TOTAL</td>
-            <td style="border:1px solid #cbd5e1; padding:8px 10px; text-align:center;">${totalMasuk}</td>
-            <td style="border:1px solid #cbd5e1; padding:8px 10px; text-align:center;">${totalKeluar}</td>
-            <td style="border:1px solid #cbd5e1; padding:8px 10px; text-align:center;">${totalDisposisi}</td>
-            <td style="border:1px solid #cbd5e1; padding:8px 10px; text-align:center;">${totalRasio}%</td>
-          </tr>
-        </tbody>
-      </table>
-    </body>
-    </html>
-  `;
+        if (jenisRekap === 'mingguan') {
+          const mingguRanges = [
+            { label: `Minggu 1 (1–7 ${NAMA_BULAN[bulanRekap].substring(0, 3)})`, shortLabel: 'Mgg 1', start: 1, end: 7 },
+            { label: `Minggu 2 (8–14 ${NAMA_BULAN[bulanRekap].substring(0, 3)})`, shortLabel: 'Mgg 2', start: 8, end: 14 },
+            { label: `Minggu 3 (15–21 ${NAMA_BULAN[bulanRekap].substring(0, 3)})`, shortLabel: 'Mgg 3', start: 15, end: 21 },
+            { label: `Minggu 4 (22–28 ${NAMA_BULAN[bulanRekap].substring(0, 3)})`, shortLabel: 'Mgg 4', start: 22, end: 28 },
+            { label: `Minggu 5 (29–31 ${NAMA_BULAN[bulanRekap].substring(0, 3)})`, shortLabel: 'Mgg 5', start: 29, end: 31 },
+          ];
 
-            const blob = new Blob(['\uFEFF', tableHtml], {
-              type: 'application/vnd.ms-excel;charset=utf-8;',
+          dataRekap = mingguRanges.map((m) => {
+            const smMinggu = suratMasukList.filter((s) => {
+              const d = parseTanggal(s.tgl_input || s.tgl_surat);
+              return (
+                d &&
+                d.getFullYear() === tahunRekap &&
+                d.getMonth() === bulanRekap &&
+                d.getDate() >= m.start &&
+                d.getDate() <= m.end
+              );
             });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = `Rekapitulasi_Persuratan_BKPSDMD_${tahun}.xls`;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            URL.revokeObjectURL(url);
-          };
+            const skMinggu = suratKeluarList.filter((sk) => {
+              const d = getTanggalSuratKeluar(sk);
+              return (
+                d &&
+                d.getFullYear() === tahunRekap &&
+                d.getMonth() === bulanRekap &&
+                d.getDate() >= m.start &&
+                d.getDate() <= m.end
+              );
+            });
+            const dispMinggu = smMinggu.filter((s) => Boolean(s.disposisi)).length;
 
+            return {
+              label: m.label,
+              shortLabel: m.shortLabel,
+              masuk: smMinggu.length,
+              keluar: skMinggu.length,
+              disposisi: dispMinggu,
+            };
+          });
+        } else if (jenisRekap === 'bulanan') {
+          dataRekap = NAMA_BULAN.map((namaBln, idxBln) => {
+            const smBulan = suratMasukList.filter((s) => {
+              const d = parseTanggal(s.tgl_input || s.tgl_surat);
+              return d && d.getFullYear() === tahunRekap && d.getMonth() === idxBln;
+            });
+            const skBulan = suratKeluarList.filter((sk) => {
+              const d = getTanggalSuratKeluar(sk);
+              return d && d.getFullYear() === tahunRekap && d.getMonth() === idxBln;
+            });
+            const dispBulan = smBulan.filter((s) => Boolean(s.disposisi)).length;
 
-          return (
-            <>
-              <div className="mb-6">
-                <h2 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
-                  <BarChart3 className="w-6 h-6 text-emerald-600" />
-                  <span>Rekapitulasi Persuratan BKPSDMD Kota Bitung</span>
-                </h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  Grafik komparasi 3 metrik tata kelola: Surat Masuk, Surat Keluar Internal, dan Lembar Disposisi Kepala Badan
-                </p>
+            return {
+              label: namaBln,
+              shortLabel: namaBln.substring(0, 3),
+              masuk: smBulan.length,
+              keluar: skBulan.length,
+              disposisi: dispBulan,
+            };
+          });
+        } else {
+          // Tahunan: selalu tepat 5 tahun per tampilan agar batang grafik lega
+          dataRekap = limaTahunAktif.map((thn) => {
+            const smTahun = suratMasukList.filter((s) => {
+              const d = parseTanggal(s.tgl_input || s.tgl_surat);
+              return d && d.getFullYear() === thn;
+            });
+            const skTahun = suratKeluarList.filter((sk) => {
+              const d = getTanggalSuratKeluar(sk);
+              return d && d.getFullYear() === thn;
+            });
+            const dispTahun = smTahun.filter((s) => Boolean(s.disposisi)).length;
+
+            return {
+              label: `Tahun Anggaran ${thn}`,
+              shortLabel: String(thn),
+              masuk: smTahun.length,
+              keluar: skTahun.length,
+              disposisi: dispTahun,
+            };
+          });
+        }
+
+        const maxVal = Math.max(
+          1,
+          ...dataRekap.flatMap((d) => [d.masuk, d.keluar, d.disposisi])
+        );
+
+        const totalMasuk = dataRekap.reduce((acc, r) => acc + r.masuk, 0);
+        const totalKeluar = dataRekap.reduce((acc, r) => acc + r.keluar, 0);
+        const totalDisposisi = dataRekap.reduce((acc, r) => acc + r.disposisi, 0);
+        const totalRasio = totalMasuk > 0 ? Math.round((totalDisposisi / totalMasuk) * 100) : 0;
+
+        const judulPeriode =
+          jenisRekap === 'mingguan'
+            ? `Rekapitulasi Mingguan Persuratan (${NAMA_BULAN[bulanRekap]} ${tahunRekap})`
+            : jenisRekap === 'bulanan'
+              ? `Rekapitulasi Bulanan Persuratan BKPSDMD Kota Bitung (Tahun Anggaran ${tahunRekap})`
+              : `Rekapitulasi Tahunan Persuratan BKPSDMD Kota Bitung (${tahunAwalBlok}–${tahunAkhirBlok})`;
+
+        const labelKolomPeriode =
+          jenisRekap === 'mingguan'
+            ? 'Minggu Pelaporan'
+            : jenisRekap === 'bulanan'
+              ? 'Bulan Pelaporan'
+              : 'Tahun Pelaporan';
+
+        // Ekspor PDF sesuai periode aktif
+        const handleExportPDF = () => {
+          const rowsHtml = dataRekap
+            .map((r, idx) => {
+              const rasio = r.masuk > 0 ? Math.min(100, Math.round((r.disposisi / r.masuk) * 100)) : 0;
+              return `
+                <tr>
+                  <td style="text-align:center;">${idx + 1}</td>
+                  <td>${r.label}</td>
+                  <td style="text-align:center;">${r.masuk}</td>
+                  <td style="text-align:center;">${r.keluar}</td>
+                  <td style="text-align:center;">${r.disposisi}</td>
+                  <td style="text-align:center;">${rasio}%</td>
+                </tr>
+              `;
+            })
+            .join('');
+
+          const logoUrl = new URL(LOGO_KOTA_BITUNG_SULAWESI_UTARA, window.location.origin).href;
+          const printWindow = window.open('', '_blank', 'width=900,height=700');
+          if (!printWindow) return;
+
+          printWindow.document.write(`
+            <html>
+              <head>
+                <title>${judulPeriode}</title>
+                <style>
+                  @page { size: A4; margin: 16mm; }
+                  body { font-family: Arial, sans-serif; color: #0f172a; margin: 0; }
+                  .kop { text-align: center; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 18px; }
+                  .kop h2 { margin: 0; font-size: 14pt; }
+                  .kop h3 { margin: 2px 0; font-size: 12pt; }
+                  .kop p { margin: 4px 0 0; font-size: 10pt; color: #475569; }
+                  table { width: 100%; border-collapse: collapse; font-size: 10pt; }
+                  th, td { border: 1px solid #cbd5e1; padding: 8px 10px; }
+                  th { background-color: #047857; color: #ffffff; }
+                  tfoot td { background-color: #f1f5f9; font-weight: bold; }
+                  .ttd { margin-top: 36px; float: right; width: 240px; text-align: left; font-size: 10pt; }
+                </style>
+              </head>
+              <body>
+                <div class="kop">
+                  <img
+                    src="${logoUrl}"
+                    alt="Logo Kota Bitung"
+                    style="height: 64px; width: auto; display: block; margin: 0 auto 8px auto;"
+                  />
+                  <h3>PEMERINTAH KOTA BITUNG</h3>
+                  <h2>BADAN KEPEGAWAIAN DAN PENGEMBANGAN SUMBER DAYA MANUSIA DAERAH</h2>
+                  <p>${judulPeriode}</p>
+                </div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>No</th>
+                      <th>${labelKolomPeriode}</th>
+                      <th>Surat Masuk</th>
+                      <th>Surat Keluar</th>
+                      <th>Disposisi</th>
+                      <th>Rasio Selesai</th>
+                    </tr>
+                  </thead>
+                  <tbody>${rowsHtml}</tbody>
+                  <tfoot>
+                    <tr>
+                      <td colspan="2" style="text-align:center;">TOTAL</td>
+                      <td style="text-align:center;">${totalMasuk}</td>
+                      <td style="text-align:center;">${totalKeluar}</td>
+                      <td style="text-align:center;">${totalDisposisi}</td>
+                      <td style="text-align:center;">${totalRasio}%</td>
+                    </tr>
+                  </tfoot>
+                </table>
+                <div class="ttd">
+                  <p>Bitung, ${new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}<br/>Kepala BKPSDMD Kota Bitung,</p>
+                  <br/><br/><br/>
+                  <p><strong>______________________________</strong></p>
+                </div>
+              </body>
+            </html>
+          `);
+
+          printWindow.document.close();
+          printWindow.focus();
+          setTimeout(() => {
+            printWindow.print();
+            printWindow.close();
+          }, 300);
+        };
+
+        // Ekspor Excel sesuai periode aktif
+        const handleExportExcel = () => {
+          const rowsHtml = dataRekap
+            .map((r) => {
+              const rasio = r.masuk > 0 ? Math.min(100, Math.round((r.disposisi / r.masuk) * 100)) : 0;
+              return `
+                <tr>
+                  <td style="border:1px solid #cbd5e1; padding:6px 10px;">${r.label}</td>
+                  <td style="border:1px solid #cbd5e1; padding:6px 10px; text-align:center;">${r.masuk}</td>
+                  <td style="border:1px solid #cbd5e1; padding:6px 10px; text-align:center;">${r.keluar}</td>
+                  <td style="border:1px solid #cbd5e1; padding:6px 10px; text-align:center;">${r.disposisi}</td>
+                  <td style="border:1px solid #cbd5e1; padding:6px 10px; text-align:center;">${rasio}%</td>
+                </tr>
+              `;
+            })
+            .join('');
+
+          const tableHtml = `
+            <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+            <head><meta charset="utf-8" /></head>
+            <body>
+              <table>
+                <tr>
+                  <td colspan="5" style="font-size:14pt; font-weight:bold;">REKAPITULASI PERSURATAN E-SURAT BKPSDMD KOTA BITUNG</td>
+                </tr>
+                <tr>
+                  <td colspan="5" style="font-size:10pt; color:#475569;">${judulPeriode}</td>
+                </tr>
+                <tr><td colspan="5"></td></tr>
+                <thead>
+                  <tr style="background-color:#047857; color:#ffffff; font-weight:bold;">
+                    <th style="border:1px solid #047857; padding:8px 12px;">${labelKolomPeriode}</th>
+                    <th style="border:1px solid #047857; padding:8px 12px;">Surat Masuk (Registrasi)</th>
+                    <th style="border:1px solid #047857; padding:8px 12px;">Surat Keluar Internal</th>
+                    <th style="border:1px solid #047857; padding:8px 12px;">Disposisi Diterbitkan</th>
+                    <th style="border:1px solid #047857; padding:8px 12px;">Rasio Penyelesaian</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rowsHtml}
+                  <tr style="background-color:#f1f5f9; font-weight:bold;">
+                    <td style="border:1px solid #cbd5e1; padding:8px 10px;">TOTAL</td>
+                    <td style="border:1px solid #cbd5e1; padding:8px 10px; text-align:center;">${totalMasuk}</td>
+                    <td style="border:1px solid #cbd5e1; padding:8px 10px; text-align:center;">${totalKeluar}</td>
+                    <td style="border:1px solid #cbd5e1; padding:8px 10px; text-align:center;">${totalDisposisi}</td>
+                    <td style="border:1px solid #cbd5e1; padding:8px 10px; text-align:center;">${totalRasio}%</td>
+                  </tr>
+                </tbody>
+              </table>
+            </body>
+            </html>
+          `;
+
+          const blob = new Blob(['\uFEFF', tableHtml], {
+            type: 'application/vnd.ms-excel;charset=utf-8;',
+          });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `Rekapitulasi_Persuratan_BKPSDMD_${jenisRekap}_${tahunRekap}.xls`;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          URL.revokeObjectURL(url);
+        };
+
+        // Konfigurasi Pagination Tabel Rincian (6 baris per halaman)
+        const ITEMS_PER_PAGE_REKAP = 6;
+        const totalHalaman = Math.max(1, Math.ceil(dataRekap.length / ITEMS_PER_PAGE_REKAP));
+        const halamanAman = Math.min(halamanTabelRekap, totalHalaman);
+        const startIndex = (halamanAman - 1) * ITEMS_PER_PAGE_REKAP;
+        const endIndex = startIndex + ITEMS_PER_PAGE_REKAP;
+        const dataRekapPaginated = dataRekap.slice(startIndex, endIndex);
+
+        return (
+          <div className="space-y-6">
+            <div className="bg-white p-6 rounded-2xl shadow-xs border border-slate-200 space-y-6">
+              {/* Header + Tombol Ekspor */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                    <BarChart3 className="w-5 h-5 text-emerald-600" />
+                    <span>{judulPeriode}</span>
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Grafik komparasi 3 metrik tata kelola: Surat Masuk, Surat Keluar Internal, dan Lembar Disposisi Kepala Badan
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleExportPDF}
+                    className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Ekspor PDF</span>
+                  </button>
+                  <button
+                    onClick={handleExportExcel}
+                    className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Ekspor Excel</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="bg-white p-6 rounded-2xl shadow-xs border border-slate-200 space-y-6">
-                {/* Header Tab & Tombol Aksi (Cetak + Ekspor CSV) */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-
-                  <div className="flex items-center gap-2 ml-auto">
-                    <button
-                      onClick={handleExportPDF}
-                      className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      <span>Cetak / Ekspor PDF</span>
-                    </button>
-                    <button
-                      onClick={handleExportCSV}
-                      className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Ekspor Excel</span>
-                    </button>
-                  </div>
+              {/* BAR FILTER PERIODE (MINGGUAN / BULANAN / TAHUNAN PER 5 TAHUN) */}
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
+                {/* Switcher Mode Periode */}
+                <div className="inline-flex items-center bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setJenisRekap('mingguan');
+                      setHalamanTabelRekap(1);
+                    }}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${jenisRekap === 'mingguan'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                  >
+                    Mingguan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setJenisRekap('bulanan');
+                      setHalamanTabelRekap(1);
+                    }}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${jenisRekap === 'bulanan'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                  >
+                    Bulanan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setJenisRekap('tahunan');
+                      setOffset5Tahun(0);
+                      setHalamanTabelRekap(1);
+                    }}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${jenisRekap === 'tahunan'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                  >
+                    Tahunan
+                  </button>
                 </div>
 
-                {/* 3 Kartu Ringkasan Statistik */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="p-5 bg-blue-50 border border-blue-200 rounded-2xl text-blue-950">
-                    <p className="text-xs font-bold uppercase tracking-wider text-blue-700">Surat Masuk Terdaftar</p>
-                    <h3 className="text-3xl font-black mt-1">{suratMasukList.length}</h3>
-                    <p className="text-[11px] text-blue-800/80 mt-1">Registrasi lengkap dengan nomor agenda resmi</p>
-                  </div>
+                {/* Dropdown Filter Bulan & Tahun / Navigasi Per 5 Tahun */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {jenisRekap === 'mingguan' && (
+                    <select
+                      value={bulanRekap}
+                      onChange={(e) => {
+                        setBulanRekap(Number(e.target.value));
+                        setHalamanTabelRekap(1);
+                      }}
+                      className="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 cursor-pointer"
+                    >
+                      {NAMA_BULAN.map((bln, idx) => (
+                        <option key={idx} value={idx}>
+                          Bulan: {bln}
+                        </option>
+                      ))}
+                    </select>
+                  )}
 
-                  <div className="p-5 bg-purple-50 border border-purple-200 rounded-2xl text-purple-950">
-                    <p className="text-xs font-bold uppercase tracking-wider text-purple-700">Surat Keluar Internal</p>
-                    <h3 className="text-3xl font-black mt-1">{suratKeluarList.length}</h3>
-                    <p className="text-[11px] text-purple-800/80 mt-1">Dikelola dengan sistem versioning naskah</p>
-                  </div>
+                  {jenisRekap !== 'tahunan' && (
+                    <select
+                      value={tahunRekap}
+                      onChange={(e) => {
+                        setTahunRekap(Number(e.target.value));
+                        setHalamanTabelRekap(1);
+                      }}
+                      className="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 cursor-pointer"
+                    >
+                      {daftarTahun.map((thn) => (
+                        <option key={thn} value={thn}>
+                          Tahun {thn} {thn === currentYear ? '(Tahun Ini)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
 
-                  <div className="p-5 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-950">
-                    <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">Lembar Disposisi Diterbitkan</p>
-                    <h3 className="text-3xl font-black mt-1">
-                      {suratMasukList.filter((s) => s.disposisi).length}
-                    </h3>
-                    <p className="text-[11px] text-emerald-800/80 mt-1">Arahan pimpinan yang sedang/selesai diproses</p>
-                  </div>
-                </div>
-
-                {/* Visualisasi Grafik Batang */}
-                <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-200">
-                  <div className="flex items-center justify-between mb-4">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                      Visualisasi Aktivitas Per Bulan
-                    </span>
-                    <div className="flex items-center gap-4 text-xs font-semibold">
-                      <span className="flex items-center gap-1.5 text-blue-700">
-                        <span className="w-3 h-3 rounded-xs bg-blue-500 inline-block"></span> Surat Masuk
+                  {jenisRekap === 'tahunan' && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={offsetAman >= maxOffset5Tahun}
+                        onClick={() => {
+                          setOffset5Tahun((prev) => Math.min(maxOffset5Tahun, prev + 1));
+                          setHalamanTabelRekap(1);
+                        }}
+                        className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 rounded-xl text-xs font-bold text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                      >
+                        &larr; 5 Tahun Sebelumnya
+                      </button>
+                      <span className="px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-extrabold text-emerald-800 font-mono">
+                        {tahunAwalBlok} – {tahunAkhirBlok}
                       </span>
-                      <span className="flex items-center gap-1.5 text-purple-700">
-                        <span className="w-3 h-3 rounded-xs bg-purple-500 inline-block"></span> Surat Keluar
-                      </span>
-                      <span className="flex items-center gap-1.5 text-emerald-700">
-                        <span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block"></span> Disposisi
-                      </span>
+                      <button
+                        type="button"
+                        disabled={offsetAman <= 0}
+                        onClick={() => {
+                          setOffset5Tahun((prev) => Math.max(0, prev - 1));
+                          setHalamanTabelRekap(1);
+                        }}
+                        className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 rounded-xl text-xs font-bold text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                      >
+                        5 Tahun Berikutnya &rarr;
+                      </button>
                     </div>
+                  )}
+                </div>
+              </div>
+
+              {/* RINGKASAN TOTAL PERIODE TERPILIH */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200/80 flex items-center justify-between">
+                  <span className="text-xs font-bold text-blue-900">Total Surat Masuk</span>
+                  <span className="text-lg font-black font-mono text-blue-700">{totalMasuk}</span>
+                </div>
+                <div className="p-3.5 rounded-xl bg-purple-50/70 border border-purple-200/80 flex items-center justify-between">
+                  <span className="text-xs font-bold text-purple-900">Total Surat Keluar</span>
+                  <span className="text-lg font-black font-mono text-purple-700">{totalKeluar}</span>
+                </div>
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 flex items-center justify-between">
+                  <span className="text-xs font-bold text-emerald-900">Total Disposisi</span>
+                  <span className="text-lg font-black font-mono text-emerald-700">{totalDisposisi}</span>
+                </div>
+              </div>
+
+              {/* TAB SWITCHER: GRAFIK VISUALISASI VS TABEL RINCIAN DATA */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+                <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setTabTampilanRekap('grafik')}
+                    className={`px-4 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer flex items-center gap-1.5 ${tabTampilanRekap === 'grafik'
+                      ? 'bg-white text-emerald-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>Grafik Visualisasi</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTabTampilanRekap('tabel');
+                      setHalamanTabelRekap(1);
+                    }}
+                    className={`px-4 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer flex items-center gap-1.5 ${tabTampilanRekap === 'tabel'
+                      ? 'bg-white text-emerald-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                  >
+                    <span>Tabel Rincian Data</span>
+                    <span className="px-1.5 py-0.2 bg-slate-200 text-slate-700 rounded-full text-[10px]">
+                      {dataRekap.length}
+                    </span>
+                  </button>
+                </div>
+
+                {tabTampilanRekap === 'grafik' && (
+                  <div className="flex items-center gap-4 text-xs font-semibold">
+                    <span className="flex items-center gap-1.5 text-blue-700">
+                      <span className="w-3 h-3 rounded-xs bg-blue-500 inline-block"></span> Surat Masuk
+                    </span>
+                    <span className="flex items-center gap-1.5 text-purple-700">
+                      <span className="w-3 h-3 rounded-xs bg-purple-500 inline-block"></span> Surat Keluar
+                    </span>
+                    <span className="flex items-center gap-1.5 text-emerald-700">
+                      <span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block"></span> Disposisi
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* TAB 1: VISUALISASI GRAFIK BATANG */}
+              {tabTampilanRekap === 'grafik' && (
+                <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-200">
+                  <div className="mb-3">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                      {jenisRekap === 'mingguan'
+                        ? `Visualisasi Aktivitas Per Minggu (${NAMA_BULAN[bulanRekap]} ${tahunRekap})`
+                        : jenisRekap === 'bulanan'
+                          ? `Visualisasi Aktivitas Per Bulan (${tahunRekap})`
+                          : `Visualisasi Perbandingan Aktivitas Per 5 Tahun (${tahunAwalBlok}–${tahunAkhirBlok})`}
+                    </span>
                   </div>
 
                   {/* Bar Chart Container */}
-                  <div className="h-56 flex items-end justify-between gap-1 sm:gap-2 pt-6 px-2 border-b border-slate-300">
-                    {rekapitulasiBulanan.map((item, idx) => {
-                      const pctMasuk = (item.masuk / maxChartValue) * 100;
-                      const pctKeluar = (item.keluar / maxChartValue) * 100;
-                      const pctDisposisi = (item.disposisi / maxChartValue) * 100;
+                  <div className="h-56 flex items-end justify-between gap-2 sm:gap-4 pt-6 px-2 border-b border-slate-300">
+                    {dataRekap.map((item, idx) => {
+                      const pctMasuk = (item.masuk / maxVal) * 100;
+                      const pctKeluar = (item.keluar / maxVal) * 100;
+                      const pctDisposisi = (item.disposisi / maxVal) * 100;
 
                       return (
                         <div key={idx} className="flex-1 flex flex-col items-center h-full justify-end group">
-                          <div className="w-full flex items-end justify-center gap-0.5 sm:gap-1 h-full">
+                          <div className="w-full flex items-end justify-center gap-1 sm:gap-2 h-full">
                             <div
                               style={{ height: `${pctMasuk}%` }}
-                              className="w-1.5 sm:w-2.5 bg-blue-500 rounded-t-xs hover:bg-blue-600 transition"
-                              title={`Surat Masuk: ${item.masuk}`}
+                              className="w-2.5 sm:w-4 bg-blue-500 rounded-t-xs hover:bg-blue-600 transition"
+                              title={`${item.label} — Surat Masuk: ${item.masuk}`}
                             />
                             <div
                               style={{ height: `${pctKeluar}%` }}
-                              className="w-1.5 sm:w-2.5 bg-purple-500 rounded-t-xs hover:bg-purple-600 transition"
-                              title={`Surat Keluar: ${item.keluar}`}
+                              className="w-2.5 sm:w-4 bg-purple-500 rounded-t-xs hover:bg-purple-600 transition"
+                              title={`${item.label} — Surat Keluar: ${item.keluar}`}
                             />
                             <div
                               style={{ height: `${pctDisposisi}%` }}
-                              className="w-1.5 sm:w-2.5 bg-emerald-500 rounded-t-xs hover:bg-emerald-600 transition"
-                              title={`Disposisi: ${item.disposisi}`}
+                              className="w-2.5 sm:w-4 bg-emerald-500 rounded-t-xs hover:bg-emerald-600 transition"
+                              title={`${item.label} — Disposisi: ${item.disposisi}`}
                             />
                           </div>
-                          <span className="text-[10px] text-slate-500 font-mono mt-2 truncate w-full text-center">
-                            {item.bulan.substring(0, 3)}
+                          <span className="text-[10px] text-slate-600 font-mono font-semibold mt-2 truncate w-full text-center">
+                            {item.shortLabel}
                           </span>
                         </div>
                       );
                     })}
                   </div>
                 </div>
+              )}
 
-                {/* Tabel Rincian Data Rekapitulasi Persuratan */}
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-3">
-                    Tabel Rincian Data Rekapitulasi Persuratan
-                  </h4>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs border-collapse border border-slate-200 rounded-xl overflow-hidden">
-                      <thead>
-                        <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
-                          <th className="py-2.5 px-3">Bulan Pelaporan</th>
-                          <th className="py-2.5 px-3 text-center">Surat Masuk (Registrasi)</th>
-                          <th className="py-2.5 px-3 text-center">Surat Keluar Internal</th>
-                          <th className="py-2.5 px-3 text-center">Disposisi Diterbitkan</th>
-                          <th className="py-2.5 px-3 text-center">Rasio Penyelesaian</th>
+              {/* TAB 2: TABEL RINCIAN DATA + PAGINATION SEBELUMNYA & SELANJUTNYA */}
+              {tabTampilanRekap === 'tabel' && (
+                <div className="space-y-3">
+                  <div className="w-full overflow-x-auto rounded-xl border border-slate-200">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="bg-slate-100">
+                        <tr className="bg-slate-100 text-slate-700 uppercase tracking-wider font-bold border-b border-slate-200">
+                          <th className="py-2.5 px-3 border-r border-slate-200">{labelKolomPeriode}</th>
+                          <th className="py-2.5 px-3 text-center border-r border-slate-200">Surat Masuk</th>
+                          <th className="py-2.5 px-3 text-center border-r border-slate-200">Surat Keluar</th>
+                          <th className="py-2.5 px-3 text-center border-r border-slate-200">Disposisi</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {rekapitulasiBulanan.map((row, i) => {
-                          const rasio = row.masuk > 0 ? Math.round((row.disposisi / row.masuk) * 100) : 0;
-                          return (
-                            <tr key={i} className="hover:bg-slate-50 transition">
-                              <td className="py-2 px-3 font-semibold text-slate-900">{row.bulan}</td>
-                              <td className="py-2 px-3 text-center font-mono">{row.masuk}</td>
-                              <td className="py-2 px-3 text-center font-mono">{row.keluar}</td>
-                              <td className="py-2 px-3 text-center font-mono">{row.disposisi}</td>
-                              <td className="py-2 px-3 text-center">
-                                <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${rasio >= 90
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : rasio >= 70
-                                      ? 'bg-blue-100 text-blue-800'
-                                      : 'bg-slate-100 text-slate-600'
-                                    }`}
-                                >
-                                  {rasio}% Selesai
-                                </span>
-                              </td>
-                            </tr>
-                          );
-                        })}
+                        {dataRekapPaginated.map((row, i) => (
+                          <tr key={startIndex + i} className="hover:bg-slate-50 transition">
+                            <td className="py-2.5 px-3 font-semibold text-slate-900 border-r border-slate-200">
+                              {row.label}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono border-r border-slate-200">
+                              {row.masuk}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono border-r border-slate-200">
+                              {row.keluar}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono border-r border-slate-200">
+                              {row.disposisi}
+                            </td>
+                          </tr>
+                        ))}
                       </tbody>
                     </table>
                   </div>
-                </div>
+                  {/* Kontrol Pagination (Persis Seperti Gambar) */}
+                  {dataRekap.length > 0 && (
+                    <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-500 font-medium">
+                        Menampilkan{' '}
+                        <strong className="text-slate-800">{startIndex + 1}</strong> –{' '}
+                        <strong className="text-slate-800">
+                          {Math.min(endIndex, dataRekap.length)}
+                        </strong>{' '}
+                        dari <strong className="text-slate-800">{dataRekap.length}</strong> periode
+                      </span>
 
-              </div>
-            </>
-          );
-        })()
-      }
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setHalamanTabelRekap((p) => Math.max(1, p - 1))}
+                          disabled={halamanAman === 1}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                        >
+                          ← Sebelumnya
+                        </button>
+
+                        {Array.from({ length: totalHalaman }, (_, i) => i + 1).map((pageNum) => (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            onClick={() => setHalamanTabelRekap(pageNum)}
+                            className={`w-7 h-7 rounded-lg font-bold text-xs flex items-center justify-center transition cursor-pointer ${halamanAman === pageNum
+                              ? 'bg-emerald-600 text-white shadow-xs'
+                              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                          >
+                            {pageNum}
+                          </button>
+                        ))}
+
+                        <button
+                          type="button"
+                          onClick={() => setHalamanTabelRekap((p) => Math.min(totalHalaman, p + 1))}
+                          disabled={halamanAman === totalHalaman}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                        >
+                          Selanjutnya →
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 4. TAB LOG AKTIVITAS (AUDIT TRAIL) */}
       {
@@ -1319,14 +1815,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </label>
                     <select
                       value={userRole}
-                      onChange={(e) => setUserRole(e.target.value as UserRole)}
-                      className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold"
+                      onChange={(e) => setUserRole(e.target.value as any)}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-900"
                     >
-                      <option value="LOKET">LOKET</option>
-                      <option value="SEKRETARIAT">SEKRETARIAT</option>
-                      <option value="KEPALA_BADAN">KEPALA BADAN</option>
-                      <option value="KEPALA_BAGIAN">KEPALA BAGIAN</option>
-                      <option value="ADMIN">ADMIN</option>
+                      {rolesList.map((r) => (
+                        <option key={r.id} value={r.kode_role}>
+                          {r.kode_role} — {r.nama_role}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -1383,6 +1879,131 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         )
       }
+
+      {/* MODAL TAMBAH ROLE BARU */}
+      {modalRoleOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 space-y-4">
+            <div className="pb-3 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="font-extrabold text-base text-slate-900">Tambah Role Baru</h3>
+                <p className="text-[11px] text-slate-500">
+                  Role akan disimpan ke database dan langsung tersedia saat membuat akun pengguna.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalRoleOpen(false)}
+                className="p-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSimpanRoleBaru} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold uppercase tracking-wider text-slate-700 mb-1">
+                  Kode Role <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={kodeRoleBaru}
+                  onChange={(e) =>
+                    setKodeRoleBaru(e.target.value.toUpperCase().replace(/\s+/g, '_'))
+                  }
+                  placeholder="Contoh: KASUBAG / VERIFIKATOR / ARSIPARIS"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl font-mono text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold uppercase tracking-wider text-slate-700 mb-1">
+                  Nama Tampilan Role <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={namaRoleBaru}
+                  onChange={(e) => setNamaRoleBaru(e.target.value)}
+                  placeholder="Contoh: Kepala Sub Bagian / Arsiparis"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold uppercase tracking-wider text-slate-700 mb-1">
+                  Keterangan / Deskripsi Wewenang
+                </label>
+                <textarea
+                  rows={2}
+                  value={deskripsiRoleBaru}
+                  onChange={(e) => setDeskripsiRoleBaru(e.target.value)}
+                  placeholder="Opsional: Jelaskan tugas singkat role ini..."
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden resize-none"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setModalRoleOpen(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingRole}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {isSavingRole ? 'Menyimpan...' : 'Simpan Role'}
+                </button>
+              </div>
+            </form>
+            {/* Daftar Role Tersimpan + Tombol Hapus */}
+            <div className="pt-3 border-t border-slate-100 space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                Daftar Role Aktif di Database ({rolesList.length})
+              </p>
+              <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl">
+                {rolesList.map((r) => {
+                  const isDefault = [
+                    'LOKET',
+                    'SEKRETARIAT',
+                    'KEPALA_BADAN',
+                    'KEPALA_BAGIAN',
+                    'ADMIN',
+                  ].includes(r.kode_role);
+                  return (
+                    <div
+                      key={r.id}
+                      className="px-3 py-2 flex items-center justify-between text-xs bg-slate-50/60"
+                    >
+                      <div>
+                        <span className="font-mono font-bold text-slate-900">{r.kode_role}</span>
+                        <span className="text-slate-500 ml-2">— {r.nama_role}</span>
+                      </div>
+                      {isDefault ? (
+                        <span className="text-[10px] font-semibold text-slate-400">Bawaan</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleHapusRole(r.id, r.kode_role)}
+                          className="p-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg transition cursor-pointer"
+                          title={`Hapus role ${r.kode_role}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL MASTER DATA CRUD */}
       {
@@ -1441,6 +2062,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         )
       }
-    </div >
+    </div>
   );
 };

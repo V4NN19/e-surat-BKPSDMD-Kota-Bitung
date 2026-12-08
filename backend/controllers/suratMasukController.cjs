@@ -72,12 +72,33 @@ const inputSuratMasuk = async (req, res) => {
     }
 
     try {
-      const { asal_surat, no_surat, tgl_surat, perihal, sifat, id_kategori } = req.body;
+      const { asal_surat, no_surat, tgl_surat, perihal, sifat, id_kategori, nama_kategori } = req.body;
       const idPetugas = req.user.id;
       const fileName = req.file ? req.file.filename : 'dummy_surat.pdf';
 
-      if (!asal_surat || !no_surat || !tgl_surat || !perihal || !id_kategori || !sifat) {
+      if (!asal_surat || !no_surat || !tgl_surat || !perihal || !sifat || (!id_kategori && !nama_kategori)) {
         return res.status(400).json({ success: false, message: 'Semua bidang wajib diisi.' });
+      }
+
+      let finalIdKategori = id_kategori;
+
+      // Jika petugas memilih opsi "Lainnya" dan mengetik kategori baru
+      if ((!finalIdKategori || finalIdKategori === 'LAINNYA' || finalIdKategori === '0') && nama_kategori) {
+        const namaKat = nama_kategori.trim();
+        const [existingKat] = await db.query(
+          'SELECT id FROM master_kategori WHERE LOWER(nama_kategori) = LOWER(?) LIMIT 1',
+          [namaKat]
+        );
+
+        if (existingKat.length > 0) {
+          finalIdKategori = existingKat[0].id;
+        } else {
+          const [insertKat] = await db.query(
+            'INSERT INTO master_kategori (nama_kategori) VALUES (?)',
+            [namaKat]
+          );
+          finalIdKategori = insertKat.insertId;
+        }
       }
 
       // Generate No. Agenda Otomatis
@@ -85,11 +106,11 @@ const inputSuratMasuk = async (req, res) => {
 
       // Simpan ke database
       const [result] = await db.query(
-        `INSERT INTO surat_masuk 
-         (no_agenda, asal_surat, no_surat, tgl_surat, perihal, sifat, file_pdf, id_kategori, 
-         id_petugas_loket, status_surat, tgl_input)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'MENUNGGU_VERIFIKASI_SEKRETARIAT', NOW())`,
-        [noAgenda, asal_surat, no_surat, tgl_surat, perihal, sifat || 'Biasa', fileName, id_kategori, idPetugas]
+        `INSERT INTO surat_masuk
+        (no_agenda, asal_surat, no_surat, tgl_surat, perihal, sifat, file_pdf, id_kategori,
+        id_petugas_loket, status_surat, tgl_input)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'MENUNGGU_VERIFIKASI_SEKRETARIAT', NOW())`,
+        [noAgenda, asal_surat, no_surat, tgl_surat, perihal, sifat || 'Biasa', fileName, finalIdKategori, idPetugas]
       );
 
       // Audit Log
@@ -303,15 +324,21 @@ const updateStatusPengerjaanBagian = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Status tidak valid.' });
     }
 
-    await db.query(
-      `UPDATE surat_masuk SET status_surat = ? WHERE id = ?`,
-      [status_baru, id]
-    );
-
     if (status_baru === 'SELESAI') {
+      await db.query(
+        `UPDATE surat_masuk 
+         SET status_surat = 'ARSIP', is_arsip = 1, tgl_arsip = CURDATE() 
+         WHERE id = ?`,
+        [id]
+      );
       await db.query(
         `UPDATE disposisi SET status_disposisi = 'SELESAI' WHERE id_surat_masuk = ?`,
         [id]
+      );
+    } else {
+      await db.query(
+        `UPDATE surat_masuk SET status_surat = ? WHERE id = ?`,
+        [status_baru, id]
       );
     }
 
@@ -323,7 +350,7 @@ const updateStatusPengerjaanBagian = async (req, res) => {
       ipAddress: req.ip
     });
 
-    return res.json({ success: true, message: `Status berhasil diubah menjadi: ${status_baru}` });
+    return res.json({ success: true, message: `Status berhasil diperbarui.` });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -341,13 +368,17 @@ const getAllSuratMasuk = async (req, res) => {
       const riwayat = pengembalianRows.filter((p) => p.id_surat_masuk === surat.id);
       const petugas = userRows.find((u) => u.id === surat.id_petugas_loket);
 
+      const riwayatKeLoket = riwayat.filter((p) => p.ke_role === 'LOKET');
+      const pengembalianTerakhir = riwayatKeLoket[riwayatKeLoket.length - 1];
+
       return {
         ...surat,
         nama_petugas_loket: petugas
           ? (petugas.nama_lengkap || petugas.nama || petugas.username)
           : null,
         disposisi: disp || undefined,
-        riwayat_pengembalian: riwayat
+        riwayat_pengembalian: riwayat,
+        alasan_pengembalian: pengembalianTerakhir ? pengembalianTerakhir.alasan : null
       };
     });
 
@@ -405,6 +436,46 @@ const batalArsipSuratMasuk = async (req, res) => {
   }
 };
 
+// Upload Laporan Pengerjaan oleh Kepala Bagian (Otomatis Arsip)
+const selesaikanSuratBidang = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { catatan_tindak_lanjut } = req.body;
+    const fileLaporan = req.file ? `uploads/laporan_bidang/${req.file.filename}` : null;
+
+    if (!fileLaporan && !catatan_tindak_lanjut) {
+      return res.status(400).json({
+        message: 'Harap isi catatan tindak lanjut atau unggah foto/file laporan.',
+      });
+    }
+
+    await db.query(
+      `UPDATE surat_masuk 
+       SET status_surat = 'ARSIP',
+           is_arsip = 1,
+           tgl_arsip = CURDATE(),
+           file_laporan = COALESCE(?, file_laporan),
+           catatan_tindak_lanjut = ?
+       WHERE id = ?`,
+      [fileLaporan, catatan_tindak_lanjut || null, id]
+    );
+
+    await db.query(
+      `UPDATE disposisi SET status_disposisi = 'SELESAI' WHERE id_surat_masuk = ?`,
+      [id]
+    );
+
+    res.json({
+      success: true,
+      message: 'Laporan pengerjaan berhasil dikirim dan surat otomatis terarsipkan!',
+      file_laporan: fileLaporan,
+    });
+  } catch (error) {
+    console.error('Error selesaikanSuratBidang:', error);
+    res.status(500).json({ message: 'Gagal menyimpan laporan pengerjaan bidang.' });
+  }
+};
+
 module.exports = {
   inputSuratMasuk,
   getAllSuratMasuk,
@@ -415,5 +486,6 @@ module.exports = {
   arsipkanSuratMasuk,
   batalArsipSuratMasuk,
   kembalikanKeSekretariat,
-  updateStatusPengerjaanBagian
+  updateStatusPengerjaanBagian,
+  selesaikanSuratBidang,
 };

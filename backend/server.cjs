@@ -11,7 +11,10 @@ require('dotenv').config();
 const app = express();
 const db = require('./config/database.cjs');
 
-const PORT = process.env.PORT || 5000;
+const multer = require('multer');
+const fs = require('fs');
+
+const PORT = process.env.PORT || 5001;
 
 // Middleware Global
 // Middleware Global
@@ -26,6 +29,29 @@ app.use(express.urlencoded({ extended: true }));
 // Static Folder untuk PDF Storage
 app.use('/uploads/surat_masuk', express.static(path.join(__dirname, '../uploads/surat_masuk')));
 app.use('/uploads/surat_keluar', express.static(path.join(__dirname, '../uploads/surat_keluar')));
+// Static Folder & Storage untuk Laporan Pengerjaan Bidang
+const laporanDir = path.join(__dirname, '../uploads/laporan_bidang');
+if (!fs.existsSync(laporanDir)) {
+  fs.mkdirSync(laporanDir, { recursive: true });
+}
+app.use('/uploads/laporan_bidang', express.static(laporanDir));
+
+const uploadLaporanBidang = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, laporanDir),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname);
+      cb(null, `laporan_${Date.now()}${ext}`);
+    },
+  }),
+  fileFilter: (_req, file, cb) => {
+    const allowed = /jpeg|jpg|png|webp|pdf/;
+    const extOk = allowed.test(path.extname(file.originalname).toLowerCase());
+    const mimeOk = allowed.test(file.mimetype);
+    if (extOk && mimeOk) return cb(null, true);
+    cb(new Error('Format file harus berupa JPG, PNG, WEBP, atau PDF.'));
+  },
+});
 
 // Import Controllers & Middleware
 const { verifyToken, authorizeRoles } = require('./middleware/auth.cjs');
@@ -45,6 +71,11 @@ app.get('/api/users', verifyToken, authorizeRoles('ADMIN'), userController.getAl
 app.post('/api/users', verifyToken, authorizeRoles('ADMIN'), userController.createUser);
 app.put('/api/users/:id', verifyToken, authorizeRoles('ADMIN'), userController.updateUser);
 app.delete('/api/users/:id', verifyToken, authorizeRoles('ADMIN'), userController.deleteUser);
+
+// Rute Manajemen Role (Database master_roles)
+app.get('/api/roles', verifyToken, userController.getAllRoles);
+app.post('/api/roles', verifyToken, authorizeRoles('ADMIN'), userController.createRole);
+app.delete('/api/roles/:id', verifyToken, authorizeRoles('ADMIN'), userController.deleteRole);
 
 // ==========================================
 // 4. RUTE DATA MASTER (BAGIAN, KATEGORI, INSTRUKSI)
@@ -292,8 +323,95 @@ app.patch('/api/surat-masuk/:id/status-pengerjaan', verifyToken, async (req, res
   }
 });
 
+app.put(
+  '/api/surat_masuk/:id/laporan-bidang',
+  verifyToken,
+  authorizeRoles('KEPALA_BAGIAN', 'ADMIN'),
+  uploadLaporanBidang.single('file_laporan'),
+  suratMasukController.selesaikanSuratBidang
+);
+
 // 3. Rute Surat Keluar
 app.get('/api/surat_keluar', verifyToken, suratKeluarController.getAllSuratKeluar); // atau nama fungsi controller Anda
+app.put(
+  '/api/surat_keluar/:id/revisi-konsep',
+  verifyToken,
+  authorizeRoles('KEPALA_BAGIAN', 'ADMIN'),
+  async (req, res) => {
+    const { id } = req.params;
+    const {
+      no_draft,
+      jenis_naskah,
+      sifat,
+      lampiran,
+      perihal,
+      id_bagian_tujuan,
+      isi_ringkas,
+      catatan_perbaikan
+    } = req.body;
+
+    try {
+      await db.query(
+        `UPDATE surat_keluar
+         SET no_draft = ?,
+             jenis_naskah = ?,
+             sifat = ?,
+             lampiran = ?,
+             perihal = ?,
+             id_bagian_tujuan = ?,
+             isi_ringkas = ?,
+             status_persetujuan = 'PENGAJUAN_KE_KEPALA_BADAN'
+         WHERE id = ?`,
+        [
+          no_draft,
+          jenis_naskah,
+          sifat,
+          lampiran || '-',
+          perihal,
+          Number(id_bagian_tujuan),
+          isi_ringkas,
+          id
+        ]
+      );
+
+      // Deteksi otomatis nama tabel versi surat keluar
+      const [tables] = await db.query("SHOW TABLES LIKE 'surat_keluar_versi%'");
+      const versiTable =
+        tables.length > 0 ? Object.values(tables[0])[0] : 'surat_keluar_versi';
+
+      const [[maxVerRow]] = await db.query(
+        `SELECT COALESCE(MAX(versi_ke), 1) AS max_ver FROM ${versiTable} WHERE id_surat_keluar = ?`,
+        [id]
+      );
+      const versiBaru = Number(maxVerRow?.max_ver || 1) + 1;
+      const namaFileVersi = `${String(no_draft).replace(/[^a-zA-Z0-9]/g, '_')}_v${versiBaru}.pdf`;
+
+      await db.query(
+        `INSERT INTO ${versiTable}
+         (id_surat_keluar, versi_ke, nama_file, catatan_revisi, uploaded_by)
+         VALUES (?, ?, ?, ?, ?)`,
+        [
+          id,
+          versiBaru,
+          namaFileVersi,
+          catatan_perbaikan || `Revisi konsep surat versi ${versiBaru}`,
+          req.user?.id || null
+        ]
+      );
+
+      return res.json({
+        success: true,
+        message: 'Revisi konsep surat berhasil diajukan ulang.'
+      });
+    } catch (err) {
+      console.error('Error PUT /api/surat_keluar/:id/revisi-konsep:', err);
+      return res.status(500).json({
+        success: false,
+        message: err.sqlMessage || err.message || 'Gagal menyimpan revisi konsep surat.'
+      });
+    }
+  }
+);
 
 // 2. Rute Surat Masuk (Role-Based)
 app.post(
@@ -389,12 +507,12 @@ app.patch(
     try {
       const { id } = req.params;
       await db.query(
-        "UPDATE surat_keluar SET status_persetujuan = 'DITERIMA_BAGIAN_TUJUAN' WHERE id = ? AND status_persetujuan = 'DITERUSKAN_KE_BAGIAN_TUJUAN'",
+        "UPDATE surat_keluar SET status_persetujuan = 'DIARSIPKAN' WHERE id = ? AND status_persetujuan = 'DITERUSKAN_KE_BAGIAN_TUJUAN'",
         [id]
       );
       return res.json({
         success: true,
-        message: 'Naskah dinas internal berhasil ditandai sudah diterima bagian tujuan.'
+        message: 'Naskah dinas internal berhasil diterima bagian tujuan dan otomatis diarsipkan.'
       });
     } catch (error) {
       return res.status(500).json({ success: false, message: error.message });

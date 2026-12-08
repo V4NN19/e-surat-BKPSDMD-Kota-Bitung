@@ -3,7 +3,13 @@
  * @description Definisi Tipe Data Sistem Informasi Persuratan BKPSDMD Kota Bitung
  */
 
-export type UserRole = 'LOKET' | 'SEKRETARIAT' | 'KEPALA_BADAN' | 'KEPALA_BAGIAN' | 'ADMIN';
+export type UserRole =
+  | 'LOKET'
+  | 'SEKRETARIAT'
+  | 'KEPALA_BADAN'
+  | 'KEPALA_BAGIAN'
+  | 'ADMIN'
+  | (string & {});
 
 export type SifatSurat = 'Biasa' | 'Segera' | 'Sangat Segera' | 'Rahasia';
 
